@@ -392,6 +392,20 @@ class Reader:
             ttk.Checkbutton(bgm_card, text=label, variable=flag,
                             command=lambda: self.set_bgm_enabled(track_enabled.get(), lyrics_enabled.get())).pack(side="left", padx=(8, 0))
         language_card = card("麦克风字幕")
+        device_row = ttk.Frame(language_card, style="Card.TFrame")
+        device_row.pack(fill="x", pady=(0, 6))
+        ttk.Label(device_row, text="输入设备", style="Card.TLabel").pack(side="left", padx=(0, 8))
+        self.mic_device_file = VOICE_FILE.with_name("mic-input.txt")
+        try:
+            saved_input = self.mic_device_file.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            saved_input = ""
+        self.mic_device = tk.StringVar(value=saved_input or "系统默认")
+        self.mic_picker = ttk.Combobox(device_row, textvariable=self.mic_device, state="readonly",
+                                       style="Card.TCombobox", postcommand=self.refresh_mic_devices)
+        self.mic_picker.pack(side="left", fill="x", expand=True)
+        self.mic_picker.bind("<<ComboboxSelected>>", self.save_mic_device)
+        self.refresh_mic_devices()
         mic_row = ttk.Frame(language_card, style="Card.TFrame")
         mic_row.pack(fill="x", pady=(0, 6))
         self.mic_threshold_file = VOICE_FILE.with_name("mic-threshold.txt")
@@ -478,6 +492,26 @@ class Reader:
             self.toggle_mic()
             self.status.set("字幕语言已切换，再点「开麦字幕」开始")
 
+    def refresh_mic_devices(self):
+        try:
+            devices = list(mic_caption.input_devices())
+        except (ImportError, OSError, RuntimeError):
+            devices = []
+        current = self.mic_device.get()
+        self.mic_picker.configure(values=["系统默认", *devices,
+                                         *([current] if current != "系统默认" and current not in devices else [])])
+
+    def save_mic_device(self, event=None):
+        selection = self.mic_device.get()
+        try:
+            self.mic_device_file.parent.mkdir(parents=True, exist_ok=True)
+            self.mic_device_file.write_text("" if selection == "系统默认" else selection, encoding="utf-8")
+        except OSError:
+            self.status.set("无法保存输入设备")
+        if self.mic_stop is not None:
+            self.toggle_mic()
+            self.toggle_mic()
+
     def toggle_mic(self):
         if self.mic_stop is not None:
             self.mic_stop.set()
@@ -498,7 +532,9 @@ class Reader:
             self.mic_threshold_file.write_text(str(threshold), encoding="utf-8")
         except OSError:
             pass
-        threading.Thread(target=recognize, args=(self.mic_stop, self.mic_results, threshold), daemon=True).start()
+        selection = self.mic_device.get()
+        threading.Thread(target=recognize, args=(self.mic_stop, self.mic_results, threshold,
+                                                "" if selection == "系统默认" else selection), daemon=True).start()
 
     def poll_mic(self):
         while True:

@@ -13,7 +13,7 @@ import time
 from urllib.request import ProxyHandler, Request, build_opener
 
 from mambo import DATA
-from mic_caption import InputGate, chdir
+from mic_caption import InputGate, chdir, input_device
 
 
 PACK = DATA / "japanese-captions"
@@ -89,7 +89,7 @@ def decode(recognizer, samples):
     return " ".join(stream.result.text.split())
 
 
-def recognize(stop, results, threshold_db=-65):
+def recognize(stop, results, threshold_db=-65, selection=""):
     gate = InputGate(threshold_db)
     import sounddevice as sd
 
@@ -117,8 +117,9 @@ def recognize(stop, results, threshold_db=-65):
         if not installed():
             raise RuntimeError("尚未安装日语字幕包")
         recognizer, vad, window = load_models()
-        device = sd.query_devices(kind="input")
-        if "VB-Audio Virtual Cable" in device["name"]:
+        device_index = input_device(selection)
+        device = sd.query_devices(device_index, kind="input")
+        if not selection and "VB-Audio Virtual Cable" in device["name"]:
             raise RuntimeError("默认录音设备是虚拟线，请切换到实体麦克风")
         rate = int(device["default_samplerate"])
         remainder = array("h")
@@ -127,7 +128,7 @@ def recognize(stop, results, threshold_db=-65):
             if stop.is_set():
                 return
             threading.Thread(target=publish_translations, args=(translate,), daemon=True).start()
-            with sd.RawInputStream(samplerate=rate, channels=1, dtype="int16") as mic:
+            with sd.RawInputStream(device=device_index, samplerate=rate, channels=1, dtype="int16") as mic:
                 results.put((stop, "ready", "日语双语字幕已开启"))
                 while not stop.is_set():
                     pcm, _ = mic.read(rate // 10)

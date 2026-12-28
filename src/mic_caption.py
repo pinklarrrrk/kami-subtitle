@@ -97,7 +97,7 @@ def load_recognizer(model_path):
     # with relative paths, then restore the original working directory.
     with chdir(model_path):
         return OnlineRecognizer.from_transducer(
-            *MODEL_FILES, num_threads=2, decoding_method="modified_beam_search",
+            *MODEL_FILES, num_threads=1, decoding_method="modified_beam_search",
             max_active_paths=4, enable_endpoint_detection=True,
             modeling_unit="cjkchar+bpe", bpe_vocab="bpe.vocab", hotwords_score=1.5,
             rule1_min_trailing_silence=1.6, rule2_min_trailing_silence=0.85,
@@ -136,7 +136,24 @@ class InputGate:
         return pcm
 
 
-def recognize(stop, results, threshold_db=-65):
+def input_devices():
+    import sounddevice as sd
+
+    apis = sd.query_hostapis()
+    return {f"{device['name']} [{apis[device['hostapi']]['name']}]": index
+            for index, device in enumerate(sd.query_devices()) if device["max_input_channels"] > 0}
+
+
+def input_device(selection):
+    if not selection:
+        return None
+    devices = input_devices()
+    if selection not in devices:
+        raise ValueError("所选输入设备不可用，请在设置中重新选择")
+    return devices[selection]
+
+
+def recognize(stop, results, threshold_db=-65, selection=""):
     gate = InputGate(threshold_db)
     base = Path(__file__).resolve().parent
     model_path = base / MODEL_DIR
@@ -153,15 +170,16 @@ def recognize(stop, results, threshold_db=-65):
     try:
         import sounddevice as sd
 
-        device = sd.query_devices(kind="input")
-        if "VB-Audio Virtual Cable" in device["name"]:
+        device_index = input_device(selection)
+        device = sd.query_devices(device_index, kind="input")
+        if not selection and "VB-Audio Virtual Cable" in device["name"]:
             results.put((stop, "error", "默认录音设备是虚拟线，请在 Windows 选择实体麦克风"))
             return
         rate = int(device["default_samplerate"])
         hotwords = hotwords_for_stream()
         stream = recognizer.create_stream(hotwords or None)
         last = ""
-        with sd.RawInputStream(samplerate=rate, channels=1, dtype="int16") as mic:
+        with sd.RawInputStream(device=device_index, samplerate=rate, channels=1, dtype="int16") as mic:
             results.put((stop, "ready", ""))
             while not stop.is_set():
                 pcm, _ = mic.read(rate // 10)
@@ -176,5 +194,5 @@ def recognize(stop, results, threshold_db=-65):
                 if endpoint:
                     recognizer.reset(stream)
                     last = ""
-    except (ImportError, OSError, RuntimeError, ValueError):
-        results.put((stop, "error", "无法开启麦克风字幕，请检查默认录音设备"))
+    except (ImportError, OSError, RuntimeError, ValueError) as error:
+        results.put((stop, "error", f"无法开启麦克风字幕：{error}"))
